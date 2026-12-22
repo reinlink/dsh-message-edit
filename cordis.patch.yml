@@ -1,0 +1,4 @@
+# 消息编辑（座位友好版）：用户行编辑按钮 + AI 回复铅笔，均不遮蔽宿主渲染器。
+- insert:
+    - id: message-edit
+      name: 'dsh-message-edit'
