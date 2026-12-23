@@ -1,55 +1,120 @@
 # dsh-message-edit
 
-从 [@istarry/dsh-chat-edit](https://www.npmjs.com/package/@istarry/dsh-chat-edit) 提取的消息编辑能力——**座位友好版**：不遮蔽宿主渲染器。
+给 DeepSeek Harness 的对话加上**改字**能力——用户消息能改，AI 回复也能改。
 
-## 功能
+改完不是覆盖原对话，而是**开一条新对话从改过的内容继续**；原对话一个字节都不动。**编辑只改本地日志，不发任何模型请求，不花 token**——只有你在新对话里发消息时才真正请求模型。
 
-- **用户消息编辑**：编辑按钮注册在 `conversation.chat.user-actions` 列表座位，与宿主官方用户行共存（dsh-codinput 等 Markdown 渲染原样保留）。点开出弹窗内嵌编辑器：改正文、移除/追加图片文件，确认后从这条消息分叉重发。
-- **AI 回复编辑（铅笔）**：注册在 `conversation.chat.assistant-actions` 列表座位。点开读取这一轮的所有正文段，选一段修改，然后整份复制会话开新对话。
-- 按钮样式逐条对齐宿主原生动作按钮（28px 方盒、`--dsw-alias-label-tertiary` 图标色、悬停 `--dsw-alias-interactive-bg-hover` 底框），不可用态用 `data-unavailable`（与原生一致，不用 `disabled`）。
-- 后端复用 chat-edit 的 `chatEdit` Remote 服务（readReply / rewriteReply / fileUploads）；宿主半端直接委托 `@istarry/dsh-chat-edit` 的 ChatEdit 服务类。
+**座位友好版**：与原版 dsh-chat-edit 不同，本插件不遮蔽官方用户行渲染器，只往动作行的列表座位里放按钮。因此可以和 dsh-codinput 这类用户消息 Markdown 渲染插件**同装共存**，互不遮蔽。
+
+---
+
+## 两个功能
+
+| | 改用户消息 | 改 AI 回复 |
+|---|---|---|
+| **入口** | 用户行的「编辑」按钮 | AI 回复动作行的铅笔 |
+| **语义** | 从这条消息**重新生成** | **只换那一条的字**，其余全保留 |
+| **后续内容** | 丢弃（重新生成嘛） | **完整保留** |
+| **适合** | 我上一句说错了，重来 | AI 这句记错了，纠正它再往下聊 |
+
+### 改 AI 回复：为什么是「整份复制」
+
+常见的实现是「在目标消息处分叉」。但分支的语义是**从切点重新开始**：
+
+```
+原对话： [1] [2] [3] ★[4] [5] [6]
+                ↓ 在 [4] 处分叉
+新对话： [1] [2] [3] [4']          ← [5] [6] 没了
+```
+
+本插件换了个做法——**把整份日志复制过去，只替换那一条**：
+
+```
+原对话： [1] [2] [3] ★[4] [5] [6]
+                ↓ 整份复制 + 只改 [4]
+新对话： [1] [2] [3] [4'] [5] [6]   ← 一个不少
+```
+
+所有轮次、消息、工具调用、思考块原封不动，只有那句话变了。
+
+### 一轮里有好几段回复，能选着改
+
+工具调用密集时，一轮里会有几十条 AI 消息，界面上显示成一段段文字。点铅笔后会先列出这一轮**所有带正文的段**，选中哪段改哪段：
+
+```
+┌──────────────────────────────┐
+│ 改这条回复 · 这一轮共 16 段   │
+├──────────────────────────────┤
+│ 第 1 段  （立刻坐直了…）      │
+│ 第 2 段  （盯着屏幕…）        │
+│ …                            │
+│ 第 16 段 （活动了一下脚…） ✅ │
+├──────────────────────────────┤
+│ [选中那段的正文，可编辑]      │
+└──────────────────────────────┘
+```
+
+### 改用户消息
+
+点用户行上的「编辑」弹出对话框：改正文、逐个移除消息里已有的图片/文件、也可以再附新的。确认后从这条消息分叉重发，后续内容重新生成。智能体运行中、或子智能体会话里，按钮不可用（置灰）。
+
+---
+
+## 装完什么效果
+
+- 用户行多一个「编辑」按钮，与原生复制/点赞按钮同款样式（同尺寸方盒、悬停底框、灰调图标、悬停提示）
+- AI 回复的动作行（复制 / 点赞 / 分支 / 时间那一排）多一个铅笔
+- 改完确定 → 侧栏多出一条新对话，自动切过去
+- 用户消息的 Markdown 渲染（如 dsh-codinput）原样保留，不被遮蔽
+
+---
+
+## 已知限制
+
+- 改 AI 回复会**新建一条会话**，不是原地修改（DSH 的日志是只能追加的，从设计上就不允许改历史）
+- 新对话的标题会带一个递增序号（原会话标题 +1）
+- 改中间某段比改最后一段**更费**——上下文缓存按前缀匹配，改的那条之前能命中缓存，从那条往后要重新计算
+- 一轮里有多段回复时，需要在弹窗里先选段再改
+- 后端能力（读回复正文、整份复制建会话、编辑重发）由依赖的 @istarry/dsh-chat-edit 提供，安装时自动带上
+
+---
 
 ## 安装
 
-在 DSH profile 目录的 `package.json` 中：
-
-```jsonc
-{
-  "dependencies": {
-    "dsh-message-edit": "link:D:/path/to/dsh-message-edit" // 或版本号
-  },
-  "dsh": {
-    "profile": {
-      "bundles": [ /* ...其余 bundle... */ "dsh-message-edit" ]
-    }
-  }
-}
+```bash
+dsh plugin --profile desktop add github:reinlink/dsh-message-edit
 ```
 
-然后在 profile 目录 `pnpm install`，重启 DSH。插件自带的 `cordis.patch.yml` 会注入 bundle 条目。
+装完**重启 DeepSeek Harness** 并刷新页面——客户端 bundle 在启动时组合。
+
+如果 `dsh` 不在 PATH（Windows），用安装目录里的完整路径：
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add github:reinlink/dsh-message-edit
+```
+
+---
 
 ## 开发
 
 ```bash
 pnpm install
-pnpm run build   # esbuild CJS 打包 + ModuleLoader 头包裹 → lib/client.js
-pnpm test        # 离线渲染测试（react-dom/server + primitives stub）
+pnpm run build   # 打包生成 lib/client.js（仓库自带预构建产物，link 安装开箱即用）
+pnpm test        # 离线渲染测试
 ```
 
-构建约束（踩过的坑）：
+本地开发也可以直接指向本地目录安装（改动重启即生效）：
 
-- `lib/client.js` 必须是 **CJS**，且头部带 `window.__ModuleLoader__.load({ id, factory })` 包裹（`scripts/wrap-client.mjs`，幂等）；
-- 包 `package.json` **不能**带 `"type": "module"`（否则宿主按 ESM 原样 serve → module undefined）；
-- `react` / `react-dom` / `react/jsx-runtime` / `@deepseek-ai/dsh-client-ui-primitives` 走 external，由宿主平台模块提供；
-- 宿主半端 `src/host.mjs` 用 `export { default } from '@istarry/dsh-chat-edit'`（其 exports 不暴露 lib/index.js 子路径）；
-- 槽位列表座位的 entry 组件渲染抛错会被错误边界吞成 null（表现为按钮不可见但动作行留空位）——排查时先跑 `pnpm test`。
+```bash
+dsh plugin --profile <名字> add D:/path/to/dsh-message-edit
+```
 
-仓库附带预构建的 `lib/client.js`，link 安装开箱即用；改 `src` 后记得重新 `pnpm run build`。
+---
 
 ## 致谢
 
-功能与组件逻辑移植自 [@istarry/dsh-chat-edit](https://www.npmjs.com/package/@istarry/dsh-chat-edit)（MIT），宿主半端委托其 ChatEdit 服务。
+功能与组件逻辑移植自 [@istarry/dsh-chat-edit](https://www.npmjs.com/package/@istarry/dsh-chat-edit)（MIT），宿主半端委托其 ChatEdit 服务。本版的差异点：不遮蔽用户行渲染器，动作按钮样式与宿主原生按钮逐条对齐。
 
-## License
+## 许可
 
 MIT
